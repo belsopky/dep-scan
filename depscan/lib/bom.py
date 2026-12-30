@@ -1809,6 +1809,22 @@ def _run_kosi_fallback(src_dir, bom_dir, options, is_report_ok, json_load):
     )
 
 
+def _find_packages_root(src_dir: str) -> Optional[str]:
+    """Find the root directory that contains a ``packages/`` folder relative
+    to ``src_dir``. This is needed when .csproj ``HintPath`` references
+    ``..\\packages\\`` and dosai needs to find DLLs in a ``packages/`` folder
+    that is at the project root level, not inside the scanned project directory.
+
+    Walks up from ``src_dir`` looking for a ``packages/`` directory."""
+    current = os.path.abspath(src_dir)
+    while current != os.path.dirname(current):  # stop at filesystem root
+        packages_dir = os.path.join(current, "packages")
+        if os.path.isdir(packages_dir):
+            return current
+        current = os.path.dirname(current)
+    return None
+
+
 def _run_dosai_fallback(src_dir, bom_dir, options, is_report_ok, json_load):
     """Invoke dosai directly when cdxgen did not produce a report. Returns the
     parsed combined report ``{Metadata, methods, dataflows}`` or None. Kept as
@@ -1823,11 +1839,17 @@ def _run_dosai_fallback(src_dir, bom_dir, options, is_report_ok, json_load):
         LOG.debug("dosai runner unavailable: %s", e)
         return None
     pattern_packs = options.get("dotnet_pattern_packs") or DOSAI_PATTERN_PACKS_DEFAULT
+    # When .csproj HintPath references ``..\\packages\\``, dosai needs to find
+    # DLLs in a ``packages/`` folder at the project root level. Adjust src_dir
+    # to the root containing ``packages/`` when one exists above the scanned
+    # project directory, so relative path resolution works correctly.
+    packages_root = _find_packages_root(src_dir)
+    effective_src_dir = packages_root or src_dir
     # dosai takes the patterns itself (``--exclude``, relative to its path).
     exclusion_args = _accepted_exclude_argument(run_dosai, options)
-    with tool_activity("dosai", _project_label(src_dir)):
+    with tool_activity("dosai", _project_label(effective_src_dir)):
         res = run_dosai(
-            src_dir,
+            effective_src_dir,
             _fallback_report_dir(bom_dir, "dosai", options),
             pattern_packs=pattern_packs,
             logger=LOG,
